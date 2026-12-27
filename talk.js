@@ -12,6 +12,7 @@ const SOUNDS={
  lullaby:{t:'자장가',ic:'44',mk(c,g){const N=[67,67,64,65,67,72,71,69,67,0,65,64,62,64,65,67,64,0];let i=0,t=c.currentTime+.1;const os=[];
   const play=()=>{if(!cur)return;while(t<c.currentTime+2){const n=N[i++%N.length];if(n){const o=c.createOscillator(),e=c.createGain();o.type='sine';o.frequency.value=440*Math.pow(2,(n-69)/12);e.gain.setValueAtTime(0,t);e.gain.linearRampToValueAtTime(.35,t+.05);e.gain.exponentialRampToValueAtTime(.001,t+.7);o.connect(e).connect(g);o.start(t);o.stop(t+.75)}t+=.5}cur&&(cur.ll=setTimeout(play,900))};play();return os}},
  rain:{t:'빗소리',ic:'43',mk(c,g){const s=noise('brown'),f=c.createBiquadFilter();f.type='highpass';f.frequency.value=400;const s2=noise('white'),f2=c.createBiquadFilter();f2.type='lowpass';f2.frequency.value=2500;const g2=c.createGain();g2.gain.value=.25;s.connect(f).connect(g);s2.connect(f2).connect(g2).connect(g);s.start();s2.start();return [s,s2]}}};
+function talkCur(){return !!cur}
 function stopSound(){if(!cur)return;clearTimeout(cur.hb);clearTimeout(cur.ll);clearTimeout(stopT);try{cur.g.gain.setTargetAtTime(0,AC().currentTime,.4)}catch(e){}const n=cur.nodes;setTimeout(()=>n.forEach(x=>{try{x.stop()}catch(e){}}),1500);cur=null;paintSound()}
 function playSound(k){const was=cur?.k;stopSound();if(was===k)return;const c=AC(),g=c.createGain();g.gain.value=0;g.connect(c.destination);g.gain.setTargetAtTime(+$('vol').value,c.currentTime,.6);
  cur={k,g,nodes:[]};cur.nodes=SOUNDS[k].mk(c,g);const m=+$('stimer').value;if(m)stopT=setTimeout(stopSound,m*60000);paintSound()}
