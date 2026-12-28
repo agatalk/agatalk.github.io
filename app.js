@@ -111,6 +111,9 @@ function decide(frames){
  sc.hungry=v*(.12+.75*mealF);sc.sleepy=v*(.1+.7*sleepF);sc.diaper=v*(.08+.6*diaF);sc.hold=v*(.24+.1*(1-hard));
  sc.uncomf=v*(.14+(hard>.7?.4:hard>.45?.12:0))+S.cough*.8+S.sneeze*.3+S.hiccup*.6;
  sc.happy=(Math.max(S.babble*.8,lau*1.4)+S.child*.25)*Math.max(.15,1-cr*1.2);sc.bored=S.babble*.3+v*.1;
+ const weak=wh>cr*.9&&hard<.45&&lau<.2;
+ if(weak){sc.hungry*=.55;sc.sleepy*=(A.slope<-.15&&A.gap<1.2)?1.6:1.1;sc.hold*=A.gap>=1.2?1.7:1.35;why.push(A.slope<-.15?'약하게 칭얼, 끝이 처짐(졸림 신호)':'약하게 훌쩍(안기고 싶음)')}
+ else if(cr>.4&&rep>.5&&hard<.7){sc.hungry*=1.25;why.push('리듬 있게 반복 울음(배고픔 신호)')}
  if(lau>.3&&cr<.3){clear=1;why.push('웃는 소리')}else if(v>.25){if(hard>.7)why.push('세고 거친 울음');if(since==null&&awake==null&&sd==null&&v>lau)why.push('기록·모습을 더하면 이유를 더 잘 맞혀요')}
  if(since!=null&&since<.7)sc.hungry*=.35;if(awake!=null&&awake<.4)sc.sleepy*=.4;if(sd!=null&&sd<.5)sc.diaper*=.3;
  const feat=featOf(S,hz,loud,events,dur,A),ex=LS.get('learn_'+PID(),[]),kn=knn(feat,ex);
@@ -120,7 +123,7 @@ function decide(frames){
  if(sounds.length)why.unshift(sounds.slice(0,3).join('·')+(events>1?' '+events+'번':''));
  const sos=((Math.max(S.bcry,S.cry)>.5&&hard>.7&&dur>4)||S.scream>.5||S.cough>.5)?1:0; // 높고 크고 오래 우는 소리(아플 때 특징)·기침
  const hint=[];
- if(st==='uncomf'){if(S.hiccup>.25)hint.push('딸꾹');const tp=diary().find(x=>x.k==='temp'&&Date.now()-x.t<6*36e5);if(tp&&parseFloat((String(tp.n).match(/\d+(\.\d+)?/g)||[]).pop())>=37.5)hint.push('더워');if(since!=null&&since<1.2)hint.push('더부룩','불편');if(evLen>2.5&&cr>.4)hint.push('배앓이');if([12,1,2].includes(new Date().getMonth()+1)&&h<6)hint.push('추워');if(mo>=4&&mo<12&&!hint.length&&Math.random()<.5)hint.push('이가')}
+ if(st==='uncomf'){if(S.hiccup>.25)hint.push('딸꾹');const tp=diary().find(x=>x.k==='temp'&&Date.now()-x.t<6*36e5);if(tp&&parseFloat((String(tp.n).match(/\d+(\.\d+)?/g)||[]).pop())>=37.5)hint.push('더워');if(since!=null&&since<1.2)hint.push('더부룩','불편');if(evLen>2.5&&cr>.4)hint.push('배앓이');if([12,1,2].includes(new Date().getMonth()+1)&&h<6)hint.push('추워');}
  if(st==='hungry'&&since!=null&&since>gap*1.3)hint.push('늦어요','잉잉');
  if(st==='diaper'){if(sd!=null&&sd>4)hint.push('축축');if(S.child<.1&&cr<.3)hint.push('응가','끙')}
  if(st==='sleepy'&&awake!=null&&awake>wake*1.3)hint.push('잠투정');
@@ -132,11 +135,22 @@ function featOf(S,hz,loud,ev,dur,A){return [S.bcry,S.cry,S.whimper,S.wail,S.babb
 function knn(f,ex){ex=ex.filter(e=>e.f.length<=f.length);if(ex.length<3)return null;const d=ex.map(e=>({st:e.st,d:Math.hypot(...e.f.map((v,i)=>f[i]-v))*Math.sqrt(f.length/e.f.length)})).sort((a,b)=>a.d-b.d).slice(0,5);
  const o={};for(const k of STATES)o[k]=0;let w=0;for(const e of d){const ww=1/(e.d+.05);o[e.st]+=ww;w+=ww}for(const k of STATES)o[k]/=w;return o}
 
+
+
+const BB_SKIP=/터미타임|앉았|기지개|목욕|잘 잤|배불러|뒤집|걸음|섰어|기어|이가|첫/;
+function babyPics(r){const L=stList(r.st);let a=L.filter(([,t])=>!BB_SKIP.test(t));const w=(r.why||[]).join(' '),so=(r.sounds||[]).join(' ');
+ if(r.st==='happy'){const f=a.filter(([,t])=>/옹알|바부|이야기/.test(so)&&!/웃/.test(w)?/바부|이야기|옹알|말/.test(t):/꺄|기분 좋|웃|까르|좋아요/.test(t));if(f.length)a=f}
+ return a.length?a:L}
+/* ---------- 큰 기분 → 세부 상태 (확실할 때만 세부까지) ---------- */
+function bigMood(r){const p=r.p||{},g={good:(p.happy||0),need:(p.hungry||0)+(p.sleepy||0)+(p.diaper||0),bad:p.uncomf||0,hug:(p.hold||0)+(p.bored||0)};
+ const k=Object.keys(g).reduce((a,b)=>g[b]>g[a]?b:a,'good');
+ const L={good:['기분 좋아요','😊'],need:['필요한 게 있어요','🍼'],bad:['아프거나 불편해요','😣'],hug:['안아 주세요·관심이 필요해요','🤗']}[k];
+ return {k,label:L[0],emo:L[1],conf:g[k]}}
 /* ---------- 결과 ---------- */
 function showResult(r){const box=$('result');box.hidden=false;
- if(r.pic==null){const L=stList(r.st),key=r.st+'|'+(r.feat||[]).map(v=>Math.round(v*4)).join(','),k=[...key].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);const [i,t]=L[k%L.length];r.pic=i;r.line=t}
+ if(r.pic==null){const L=babyPics(r),key=r.st,k=[...key].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);const [i,t]=L[k%L.length];r.pic=i;r.line=t}
  $('who').textContent=nick()+'의 마음';$('resChar').innerHTML=PIC(pet,r.pic);$('bubble').textContent=r.line;
- const [m,s]=MOOD[r.st];$('chips').innerHTML=r.st==='unknown'?'':`<span>기분 <b>${m}</b></span><span>상태 <b>${s}</b></span>${second(r)?`<span>또는 <b>${NAME[second(r)]}</b></span>`:''}<span>확실도 <b>${sure(r,LS.get('learn_'+PID(),[]).length)}</b></span>`;drawCues(r);
+ const [m,s]=MOOD[r.st];const bm=bigMood(r),nL=LS.get('learn_'+PID(),[]).length,detail=r.conf>=.45||nL>=10||r.clear;$('chips').innerHTML=r.st==='unknown'?'':`<span>큰 기분 <b>${bm.emo} ${bm.label}</b></span>${detail?`<span>기분 <b>${m}</b></span><span>상태 <b>${s}</b></span>`:`<span>세부 <b>아직 확실치 않아요</b></span>`}${second(r)?`<span>또는 <b>${NAME[second(r)]}</b></span>`:''}<span>확실도 <b>${sure(r,LS.get('learn_'+PID(),[]).length)}</b></span>`;drawCues(r);
  $('why').textContent=r.why.join(' · ');$('sos').hidden=!r.sos;$('teach').hidden=r.st==='unknown';$('teachPick').hidden=true;
  say('다시 들려주기 🎤');document.body.classList.add('hasres');box.classList.remove('pop');void box.offsetWidth;box.classList.add('pop');showTips(r.st);
  setTimeout(()=>box.scrollIntoView({behavior:'smooth',block:'center'}),60)}
