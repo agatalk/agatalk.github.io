@@ -84,9 +84,16 @@ async function analyzeBlob(blob){
  try{await loadModel()}catch{return say('듣는 귀가 준비되지 않았어요. 새로고침 후 다시 해 주세요.')}
  let x;try{x=await decode(blob)}catch(e){return say('소리를 읽지 못했어요. 다른 파일로 해 주세요.')}
  const frames=[];
- for(let s=0;s+15600<=x.length;s+=4000){const seg=x.subarray(s,s+15600);let e=0;for(let i=0;i<seg.length;i+=4)e+=seg[i]*seg[i];
+ for(let s=0;s+15600<=x.length;s+=1000){const seg=x.subarray(s,s+15600);let e=0;for(let i=0;i<seg.length;i+=4)e+=seg[i]*seg[i];
   const t=tf.tensor1d(seg),o=model.predict(t),p=await o.data();t.dispose();o.dispose();frames.push({p:Array.from(p),rms:Math.sqrt(e/(seg.length/4)),seg})}
- frames.x=x;const r=decide(frames);r.when=Date.now();r.pet=pet;last=r;showResult(r);addLog(r)}
+ frames.x=x;const r=decideRobust(frames);r.when=Date.now();r.pet=pet;last=r;showResult(r);addLog(r)}
+
+/* 같은 소리를 언제 틀기 시작해도 같은 결과가 나오도록: 0.06초씩 어긋난 4개 묶음으로 따로 판단해 평균 */
+function decideRobust(frames){const G=4,rs=[];for(let k=0;k<G;k++){const fr=frames.filter((_,i)=>i%G===k);if(!fr.length)continue;fr.x=frames.x;rs.push(decide(fr))}
+ const P={};for(const q of rs)for(const [k,v] of Object.entries(q.p||{}))P[k]=(P[k]||0)+v/rs.length;const ks=Object.keys(P);if(!ks.length)return rs[0];
+ const st=ks.reduce((a,b)=>P[b]>P[a]?b:a);const best=rs.filter(q=>q.st===st).sort((u,v)=>v.conf-u.conf)[0];
+ if(!best){const r=Object.assign({},rs[0],{st,p:P,base:P,conf:P[st]});delete r.pic;delete r.line;return r}
+ const r=Object.assign({},best,{p:P,base:P,conf:P[st]});if(best.mq!=null){const m=rs.filter(q=>q.mq!=null);r.mq=m.reduce((s,q)=>s+q.mq,0)/m.length;r.mconf=Math.max(r.mq,1-r.mq)}return r}
 function pitch(seg){const N=2048,o=Math.floor((seg.length-N)/2);let best=0,bl=0;for(let l=8;l<=80;l++){let c=0;for(let i=0;i<N;i+=2)c+=seg[o+i]*seg[o+i+l];if(c>best){best=c;bl=l}}return bl?16000/bl:0}
 const PKB=['bcry','cry','whimper','wail','babble','blaugh','giggle','child','scream','cough','sneeze','hiccup'];const PK={boy:PKB,girl:PKB};
 function top3(a){if(!a.length)return 0;const b=a.slice().sort((x,y)=>y-x).slice(0,3);return b.reduce((s,v)=>s+v,0)/b.length}
@@ -98,7 +105,8 @@ function decide(frames){
  const sounds=Object.entries(S).filter(([k,v])=>v>.15&&MINE[pet].includes(k)).sort((a,b)=>b[1]-a[1]).map(([k])=>KR[k]).filter((v,i,a)=>a.indexOf(v)===i);
  const why=[];
  const ani=mx(frames.map(f=>Math.max(f.p[69],f.p[70],f.p[76],f.p[78],f.p[106],f.p[107])));
- const lau=Math.max(S.laugh,S.blaugh,S.giggle);if((mx(petS)<.15&&lau<.08)||(ani>.35&&ani>mx(petS)*1.25))return {st:'unknown',p:{},sounds:[],why:[ani>.3?'동물 소리 같아요 — 반려동물은 집사용을 써 주세요':'아기 소리가 잘 안 들렸어요. 가까이에서 다시 들려주세요'],conf:0};
+ const lau=Math.max(S.laugh,S.blaugh,S.giggle);const cryAny=top3(frames.map(f=>Math.max(f.p[19],f.p[20],f.p[21])));if(cryAny>=.05&&mx(petS)<.15)for(let i=0;i<petS.length;i++)petS[i]=Math.max(petS[i],Math.max(frames[i].p[19],frames[i].p[20],frames[i].p[21])*1.5);
+ if((mx(petS)<.15&&lau<.08)||(ani>.35&&ani>mx(petS)*1.25&&cryAny<.05))return {st:'unknown',p:{},sounds:[],why:[ani>.3?'동물 소리 같아요 — 반려동물은 집사용을 써 주세요':'아기 소리가 잘 안 들렸어요. 가까이에서 다시 들려주세요'],conf:0};
  const h=new Date().getHours(),lm=lastOf('meal'),since=lm?(Date.now()-lm)/3600000:null,m=months(),mo=m==null?4:m;
  const gap=mo<1?2.5:mo<3?3:mo<6?3.5:4; // 개월별 대략의 수유 간격(시간) — 일반적인 범위
  let mealF=since==null?.35:Math.min(1,since/gap);const _n=v=>.5+(v-.5)*.3;mealF=_n(mealF);if(since!=null)why.push('마지막 수유 '+(since<1?Math.round(since*60)+'분':Math.round(since*10)/10+'시간')+' 전');
@@ -117,6 +125,10 @@ function decide(frames){
  if(lau>.3&&cr<.3){clear=1;why.push('웃는 소리')}else if(v>.25){if(hard>.7)why.push('세고 거친 울음');if(since==null&&awake==null&&sd==null&&v>lau)why.push('기록·모습을 더하면 이유를 더 잘 맞혀요')}
  if(since!=null&&since<.7)sc.hungry*=.35;if(awake!=null&&awake<.4)sc.sleepy*=.4;if(sd!=null&&sd<.5)sc.diaper*=.3;
  const feat=featOf(S,hz,loud,events,dur,A),ex=LS.get('learn_'+PID(),[]),kn=knn(feat,ex);
+ /* 실제 녹음으로 학습한 웃음·울음 구분(울음 457개·웃음 40개): 웃음이 확실할 때만 '좋아요', 울음이 확실하면 '좋아요'를 거의 빼기 */
+ {const z=LAUGHM.idx.map(k=>Math.log(top3(frames.map(f=>f.p[k]))+1e-3)).concat((feat.concat(Array(19).fill(0))).slice(0,19));let t=LAUGHM.b;for(let i=0;i<LAUGHM.w.length;i++)t+=LAUGHM.w[i]*(z[i]||0);const ql=1/(1+Math.exp(-t));
+  if(ql>=.7){const T=STATES.reduce((s,k)=>s+Math.max(0,sc[k]||0),0)||.5;sc.happy=Math.max(sc.happy||0,T*1.5);clear=1}else if(ql<.3){sc.happy=(sc.happy||0)*.15;if(!why.includes('웃는 소리'))why.push('우는 소리')}}
+ const rec=since!=null||awake!=null||sd!=null;
  if(kn){const w=Math.min(.85,.35+ex.length*.02);for(const k of STATES)sc[k]=(sc[k]||0)*(1-w)+kn[k]*w*2;why.push('우리 아이 기록 '+ex.length+'개 반영')}
  const tot=STATES.reduce((s,k)=>s+Math.max(0,sc[k]||0),0)||1,p={};for(const k of STATES)p[k]=Math.max(0,sc[k]||0)/tot;
  const st=STATES.reduce((a,k)=>p[k]>p[a]?k:a,STATES[0]);
@@ -129,7 +141,7 @@ function decide(frames){
  if(st==='sleepy'&&awake!=null&&awake>wake*1.3)hint.push('잠투정');
  if(st==='hold'){if(events===1&&loud>.08)hint.push('깜짝');if(awake!=null&&awake<.4)hint.push('깼')}
  const L=stList(st),hit=hint.length?L.find(([,t])=>hint.some(k=>t.includes(k))):null;
- return {st,p,base:p,sounds,why,conf:p[st],feat,sos,sos0:sos,clear,...(hit?{pic:hit[0],line:hit[1]}:{})}}
+ return {st,p,base:p,sounds,why,conf:p[st],feat,sos,sos0:sos,clear,rec,...(hit?{pic:hit[0],line:hit[1]}:{})}}
 function countEvents(a){let n=0,on=false;for(const v of a){if(!on&&v>.3){n++;on=true}else if(on&&v<.15)on=false}return n}
 function featOf(S,hz,loud,ev,dur,A){return [S.bcry,S.cry,S.whimper,S.wail,S.babble,S.blaugh,S.giggle,S.scream,S.cough,S.hiccup,S.child,Math.min(1,hz/1500),Math.min(1,loud*10),Math.min(1,ev/5),Math.min(1,dur/10),...(A?[Math.min(1,A.f0/1200),Math.min(1,A.len/2),Math.max(-.5,Math.min(.5,A.slope)),A.ton*.6]:[])]}
 function knn(f,ex){ex=ex.filter(e=>e.f.length<=f.length);if(ex.length<3)return null;const d=ex.map(e=>({st:e.st,d:Math.hypot(...e.f.map((v,i)=>f[i]-v))*Math.sqrt(f.length/e.f.length)})).sort((a,b)=>a.d-b.d).slice(0,5);
@@ -141,6 +153,7 @@ const BB_SKIP=/터미타임|앉았|기지개|목욕|잘 잤|배불러|뒤집|걸
 function babyPics(r){const L=stList(r.st);let a=L.filter(([,t])=>!BB_SKIP.test(t));const w=(r.why||[]).join(' '),so=(r.sounds||[]).join(' ');
  if(r.st==='happy'){const f=a.filter(([,t])=>/옹알|바부|이야기/.test(so)&&!/웃/.test(w)?/바부|이야기|옹알|말/.test(t):/꺄|기분 좋|웃|까르|좋아요/.test(t));if(f.length)a=f}
  return a.length?a:L}
+const LAUGHM={"idx":[0,1,4,11,13,14,15,19,20,21,22],"w":[-0.47817,-1.14161,-0.77115,0.23128,0.98167,0.25279,0.4191,-0.49754,-0.80032,-0.16453,0.30642,-1.67395,-1.26714,-1.79649,5.20332,-4.27209,4.96829,0.79302,-1.19384,2.64945,4.09176,0.95566,0.64865,-0.32276,-0.55263,-0.98101,0.7292,0.7274,0.38885,0.27401],"b":-6.79419};
 /* ---------- 큰 기분 → 세부 상태 (확실할 때만 세부까지) ---------- */
 function bigMood(r){const p=r.p||{},g={good:(p.happy||0),need:(p.hungry||0)+(p.sleepy||0)+(p.diaper||0),bad:p.uncomf||0,hug:(p.hold||0)+(p.bored||0)};
  const k=Object.keys(g).reduce((a,b)=>g[b]>g[a]?b:a,'good');
@@ -150,7 +163,7 @@ function bigMood(r){const p=r.p||{},g={good:(p.happy||0),need:(p.hungry||0)+(p.s
 function showResult(r){const box=$('result');box.hidden=false;
  if(r.pic==null){const L=babyPics(r),key=r.st,k=[...key].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);const [i,t]=L[k%L.length];r.pic=i;r.line=t}
  $('who').textContent=nick()+'의 마음';$('resChar').innerHTML=PIC(pet,r.pic);$('bubble').textContent=r.line;
- const [m,s]=MOOD[r.st];const bm=bigMood(r),nL=LS.get('learn_'+PID(),[]).length,detail=r.conf>=.45||nL>=10||r.clear;$('chips').innerHTML=r.st==='unknown'?'':`<span>큰 기분 <b>${bm.emo} ${bm.label}</b></span>${detail?`<span>기분 <b>${m}</b></span><span>상태 <b>${s}</b></span>`:`<span>세부 <b>아직 확실치 않아요</b></span>`}${second(r)?`<span>또는 <b>${NAME[second(r)]}</b></span>`:''}<span>확실도 <b>${sure(r,LS.get('learn_'+PID(),[]).length)}</b></span>`;drawCues(r);
+ const [m,s]=MOOD[r.st];const bm=bigMood(r),nL=LS.get('learn_'+PID(),[]).length,detail=r.st==='happy'?(r.clear||r.conf>=.45):(nL>=10||(r.rec&&r.conf>=.45));$('chips').innerHTML=r.st==='unknown'?'':`<span>큰 기분 <b>${bm.emo} ${bm.label}</b></span>${detail?`<span>기분 <b>${m}</b></span><span>상태 <b>${s}</b></span>`:`<span>세부 <b>아직 확실치 않아요</b></span>`}${second(r)?`<span>또는 <b>${NAME[second(r)]}</b></span>`:''}<span>확실도 <b>${sure(r,LS.get('learn_'+PID(),[]).length)}</b></span>`;drawCues(r);
  $('why').textContent=r.why.join(' · ');$('sos').hidden=!r.sos;$('teach').hidden=r.st==='unknown';$('teachPick').hidden=true;
  say('다시 들려주기 🎤');document.body.classList.add('hasres');box.classList.remove('pop');void box.offsetWidth;box.classList.add('pop');showTips(r.st);
  setTimeout(()=>box.scrollIntoView({behavior:'smooth',block:'center'}),60)}
