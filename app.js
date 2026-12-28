@@ -84,14 +84,15 @@ async function analyzeBlob(blob){
  try{await loadModel()}catch{return say('듣는 귀가 준비되지 않았어요. 새로고침 후 다시 해 주세요.')}
  let x;try{x=await decode(blob)}catch(e){return say('소리를 읽지 못했어요. 다른 파일로 해 주세요.')}
  const frames=[];
- for(let s=0;s+15600<=x.length;s+=8000){const seg=x.subarray(s,s+15600);let e=0;for(let i=0;i<seg.length;i+=4)e+=seg[i]*seg[i];
+ for(let s=0;s+15600<=x.length;s+=4000){const seg=x.subarray(s,s+15600);let e=0;for(let i=0;i<seg.length;i+=4)e+=seg[i]*seg[i];
   const t=tf.tensor1d(seg),o=model.predict(t),p=await o.data();t.dispose();o.dispose();frames.push({p:Array.from(p),rms:Math.sqrt(e/(seg.length/4)),seg})}
  frames.x=x;const r=decide(frames);r.when=Date.now();r.pet=pet;last=r;showResult(r);addLog(r)}
 function pitch(seg){const N=2048,o=Math.floor((seg.length-N)/2);let best=0,bl=0;for(let l=8;l<=80;l++){let c=0;for(let i=0;i<N;i+=2)c+=seg[o+i]*seg[o+i+l];if(c>best){best=c;bl=l}}return bl?16000/bl:0}
 const PKB=['bcry','cry','whimper','wail','babble','blaugh','giggle','child','scream','cough','sneeze','hiccup'];const PK={boy:PKB,girl:PKB};
+function top3(a){if(!a.length)return 0;const b=a.slice().sort((x,y)=>y-x).slice(0,3);return b.reduce((s,v)=>s+v,0)/b.length}
 function decide(frames){
  const mx=a=>a.length?Math.max(...a):0,avg=a=>a.length?a.reduce((s,v)=>s+v,0)/a.length:0,of=keys=>frames.map(f=>Math.max(...keys.map(k=>f.p[C[k]])));
- const petS=of(PK[pet]),S={};for(const k of Object.keys(KR))S[k]=mx(frames.map(f=>f.p[C[k]]));
+ const petS=of(PK[pet]),S={};for(const k of Object.keys(KR))S[k]=top3(frames.map(f=>f.p[C[k]]));
  const act=frames.filter((f,i)=>petS[i]>.2),events=countEvents(petS),loud=avg(act.map(f=>f.rms)),hz=avg(act.map(f=>pitch(f.seg)).filter(v=>v>0)),dur=act.length*.5;
  const A=acou(frames.x,s=>{const i=Math.min(frames.length-1,Math.max(0,Math.round((s-.49)*2)));return Math.max(petS[i]||0,petS[i-1]||0,petS[i+1]||0)>.12}),short=A.n&&A.len<=.75,long=A.max>1.3,rise=A.slope>.08,fall=A.slope<-.08,rough=A.n?Math.max(0,Math.min(1,(.85-A.ton)/.45)):0;
  const sounds=Object.entries(S).filter(([k,v])=>v>.15&&MINE[pet].includes(k)).sort((a,b)=>b[1]-a[1]).map(([k])=>KR[k]).filter((v,i,a)=>a.indexOf(v)===i);
@@ -100,7 +101,7 @@ function decide(frames){
  const lau=Math.max(S.laugh,S.blaugh,S.giggle);if((mx(petS)<.15&&lau<.08)||(ani>.35&&ani>mx(petS)*1.25))return {st:'unknown',p:{},sounds:[],why:[ani>.3?'동물 소리 같아요 — 반려동물은 집사용을 써 주세요':'아기 소리가 잘 안 들렸어요. 가까이에서 다시 들려주세요'],conf:0};
  const h=new Date().getHours(),lm=lastOf('meal'),since=lm?(Date.now()-lm)/3600000:null,m=months(),mo=m==null?4:m;
  const gap=mo<1?2.5:mo<3?3:mo<6?3.5:4; // 개월별 대략의 수유 간격(시간) — 일반적인 범위
- const mealF=since==null?.35:Math.min(1,since/gap);if(since!=null)why.push('마지막 수유 '+(since<1?Math.round(since*60)+'분':Math.round(since*10)/10+'시간')+' 전');
+ let mealF=since==null?.35:Math.min(1,since/gap);const _n=v=>.5+(v-.5)*.3;mealF=_n(mealF);if(since!=null)why.push('마지막 수유 '+(since<1?Math.round(since*60)+'분':Math.round(since*10)/10+'시간')+' 전');
  const ld=lastOf('diaper'),sd=ld?(Date.now()-ld)/3600000:null,diaF=sd==null?.3:Math.min(1,sd/3);
  const ls=lastOf('sleep'),awake=ls?(Date.now()-ls)/3600000:null,wake=mo<3?1:mo<6?1.75:mo<12?2.5:4,sleepF=awake==null?((h>=20||h<6)?.7:.35):Math.min(1,awake/wake);
  const cr=Math.max(S.bcry,S.cry),wh=Math.max(S.whimper,S.wail*.8),hap=Math.max(S.blaugh,S.giggle,S.babble*.8),rep=Math.min(1,events/4),high=hz>0?Math.min(1,Math.max(0,(hz-350)/600)):.4,evLen=events?dur/events:dur;
@@ -133,7 +134,7 @@ function knn(f,ex){ex=ex.filter(e=>e.f.length<=f.length);if(ex.length<3)return n
 
 /* ---------- 결과 ---------- */
 function showResult(r){const box=$('result');box.hidden=false;
- if(r.pic==null){const [i,t]=pick(stList(r.st));r.pic=i;r.line=t}
+ if(r.pic==null){const L=stList(r.st),key=r.st+'|'+(r.feat||[]).map(v=>Math.round(v*4)).join(','),k=[...key].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);const [i,t]=L[k%L.length];r.pic=i;r.line=t}
  $('who').textContent=nick()+'의 마음';$('resChar').innerHTML=PIC(pet,r.pic);$('bubble').textContent=r.line;
  const [m,s]=MOOD[r.st];$('chips').innerHTML=r.st==='unknown'?'':`<span>기분 <b>${m}</b></span><span>상태 <b>${s}</b></span>${second(r)?`<span>또는 <b>${NAME[second(r)]}</b></span>`:''}<span>확실도 <b>${sure(r,LS.get('learn_'+PID(),[]).length)}</b></span>`;drawCues(r);
  $('why').textContent=r.why.join(' · ');$('sos').hidden=!r.sos;$('teach').hidden=r.st==='unknown';$('teachPick').hidden=true;
